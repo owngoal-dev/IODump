@@ -1,0 +1,39 @@
+{
+  "class": "DepictionTabView",
+  "minVersion": "0.4",
+  "headerImage": "https://owngoal-dev.github.io/IODump/banner.png",
+  "tabs": [
+    {
+      "class": "DepictionStackView",
+      "tabname": "Details",
+      "views": [
+        {
+          "class": "DepictionHeaderView",
+          "title": "Description"
+        },
+        {
+          "class": "DepictionMarkdownView",
+          "markdown": "IODump exports sanitized Apple IODeviceTree (.iotd) archives from real iOS devices for hardware analysis. Every export automatically strips serial numbers, ECIDs, UUIDs, MAC addresses, nonces, raw syscfg blobs, and NVRAM variables, then performs a defense-in-depth fingerprint scan across remaining properties before sharing.",
+          "useSpacing": true
+        },
+        {
+          "class": "DepictionHeaderView",
+          "title": "Information"
+        },
+        {
+          "class": "DepictionSeparatorView"
+        },
+        {
+          "class": "DepictionTableTextView",
+          "title": "iOS Versions",
+          "text": "15.0 or later"
+        },
+        {
+          "class": "DepictionTableTextView",
+          "title": "Developer",
+          "text": "OwnGoal Studio"
+        }
+      ]
+    }
+  ]
+}

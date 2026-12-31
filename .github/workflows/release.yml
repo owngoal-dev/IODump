@@ -1,0 +1,99 @@
+# Tag vX.Y.Z -> publish the exact artifacts CI built and verified for that commit.
+# Compiles nothing.
+
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]*.[0-9]*.[0-9]*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Wait for CI on the tagged commit
+        id: ci
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=""
+          for _ in $(seq 30); do
+            run="$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --json databaseId,event \
+              --jq '[.[] | select(.event != "pull_request")][0].databaseId // empty')"
+            [ -n "$run" ] && break
+            sleep 20
+          done
+          if [ -z "$run" ]; then
+            echo "::error::CI has not run on $GITHUB_SHA: dispatch it on $GITHUB_REF_NAME, then re-run this"
+            exit 1
+          fi
+          echo "CI run $run on $GITHUB_SHA"
+          gh run watch "$run" --interval 30 > /dev/null
+          conclusion="$(gh run view "$run" --json conclusion --jq .conclusion)"
+          if [ "$conclusion" != success ]; then
+            echo "::error::CI run $run ended $conclusion: nothing is published"
+            exit 1
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: iodump-${{ github.sha }}
+          path: build/Packages/
+          run-id: ${{ steps.ci.outputs.run }}
+          github-token: ${{ github.token }}
+      - name: Verify checksums
+        working-directory: build/Packages
+        run: |
+          set -euo pipefail
+          sha256sum --check SHA256SUMS
+          version="${GITHUB_REF_NAME#v}"
+          sha256sum \
+            "wiki.qaq.iodump_${version}_iphoneos-arm64e.deb" \
+            "wiki.qaq.iodump_${version}_iphoneos-arm64.deb" \
+            "IODump_${version}.tipa" \
+            "IODump_${version}.ipa" \
+            "IODump_${version}_dSYMs.zip" > SHA256SUMS
+          cat SHA256SUMS
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          notes="$RUNNER_TEMP/iodump-release.md"
+          if [ -f "Documents/Releases/$version.md" ]; then
+            cp "Documents/Releases/$version.md" "$notes"
+          else
+            cat > "$notes" <<NOTES
+          IODump $version exports sanitized Apple IODeviceTree (.iotd) archives on iOS 15.0 and later.
+
+          SHA-256 checksums are included in \`SHA256SUMS\`.
+          NOTES
+          fi
+          files=(
+            "build/Packages/wiki.qaq.iodump_${version}_iphoneos-arm64e.deb"
+            "build/Packages/wiki.qaq.iodump_${version}_iphoneos-arm64.deb"
+            "build/Packages/IODump_${version}.tipa"
+            "build/Packages/IODump_${version}.ipa"
+            "build/Packages/IODump_${version}_dSYMs.zip"
+            "build/Packages/SHA256SUMS"
+          )
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" --clobber "${files[@]}"
+            gh release edit "$GITHUB_REF_NAME" --notes-file "$notes"
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag \
+              --title "IODump $version" --notes-file "$notes" "${files[@]}"
+          fi

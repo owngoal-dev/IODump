@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	On-demand root LaunchDaemon for IODump. Starts when the app or CLI looks up
+	wiki.qaq.iodump.service and exits 3 seconds after the last client disconnects.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>wiki.qaq.iodumpd</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@PREFIX@/usr/libexec/iodumpd</string>
+	</array>
+	<key>UserName</key>
+	<string>root</string>
+	<key>ProcessType</key>
+	<string>Background</string>
+	<!-- 0077: temporary dump files are private to root until unlinked. -->
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>MachServices</key>
+	<dict>
+		<key>wiki.qaq.iodump.service</key>
+		<true/>
+	</dict>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>DISABLE_TWEAKS</key>
+		<string>1</string>
+	</dict>
+</dict>
+</plist>

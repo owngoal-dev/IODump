@@ -1,0 +1,6 @@
+{
+  "name": "IODump",
+  "description": "Export sanitized Apple IODeviceTree (.iotd) archives from real iOS devices",
+  "icon": "https://owngoal-dev.github.io/IODump/icon.png",
+  "homepage": "https://github.com/owngoal-dev/IODump"
+}

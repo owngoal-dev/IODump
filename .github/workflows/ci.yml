@@ -1,0 +1,107 @@
+# Pushes and pull requests: run host tests in parallel with compiling and
+# packaging all four iOS artifacts (roothide .deb, rootless .deb, TrollStore
+# .tipa, and sideload .ipa) plus dSYMs and SHA256SUMS. Nothing is published
+# here; release.yml publishes the verified artifact on tag pushes.
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: iodump-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
+
+env:
+  HOMEBREW_NO_AUTO_UPDATE: "1"
+  HOMEBREW_NO_INSTALL_CLEANUP: "1"
+  HOMEBREW_NO_ANALYTICS: "1"
+
+jobs:
+  test:
+    name: Host tests
+    runs-on: macos-26
+    timeout-minutes: 30
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Select newest Xcode
+        run: |
+          latest="$(find /Applications -maxdepth 1 -type d -name 'Xcode*.app' -print | sort -V | tail -n1)"
+          sudo xcode-select -s "$latest/Contents/Developer"
+          xcodebuild -version
+
+      - name: Run host tests
+        run: make harness
+
+  build:
+    name: Build and verify iOS packages
+    runs-on: macos-26
+    timeout-minutes: 60
+
+    steps:
+      - name: Configure build paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "DERIVED_DATA=$RUNNER_TEMP/iodump-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Select newest Xcode
+        run: |
+          latest="$(find /Applications -maxdepth 1 -type d -name 'Xcode*.app' -print | sort -V | tail -n1)"
+          sudo xcode-select -s "$latest/Contents/Developer"
+          xcodebuild -version
+          echo "iPhoneOS SDK $(xcrun --sdk iphoneos --show-sdk-version)"
+
+      - name: Install packaging dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          formulae=()
+          command -v dpkg-deb >/dev/null 2>&1 || formulae+=(dpkg)
+          command -v ldid >/dev/null 2>&1 || formulae+=(ldid)
+          if (( ${#formulae[@]} > 0 )); then
+            brew install "${formulae[@]}"
+          fi
+
+      - name: Build and verify packages
+        run: make packages SKIP_HARNESS=1 CONFIGURATION=Release DERIVED_DATA="$DERIVED_DATA" BUILD_NUMBER="$GITHUB_RUN_NUMBER"
+
+      - name: Archive dSYMs and write checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(make --no-print-directory print-version)"
+          cd "$DERIVED_DATA/Build/Products/Release-iphoneos"
+          zip -qry "$GITHUB_WORKSPACE/build/Packages/IODump_${version}_dSYMs.zip" *.dSYM
+          cd "$GITHUB_WORKSPACE/build/Packages"
+          shasum -a 256 ./*.deb ./*.tipa ./*.ipa ./*_dSYMs.zip > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload verified packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: iodump-${{ github.sha }}
+          path: |
+            build/Packages/*.deb
+            build/Packages/*.tipa
+            build/Packages/*.ipa
+            build/Packages/*_dSYMs.zip
+            build/Packages/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 30
