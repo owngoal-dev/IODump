@@ -4,6 +4,7 @@ public enum IOTDArchiveError: LocalizedError {
     case encodingFailed(String)
     case decodingFailed(String)
     case invalidStructure(String)
+    case exportFailed(String)
 
     public var errorDescription: String? {
         switch self {
@@ -13,6 +14,8 @@ public enum IOTDArchiveError: LocalizedError {
             return "Could not decode .iotd archive: \(reason)"
         case let .invalidStructure(reason):
             return "Invalid .iotd archive structure: \(reason)"
+        case let .exportFailed(reason):
+            return "Could not write .iotd archive: \(reason)"
         }
     }
 }
@@ -235,6 +238,40 @@ public enum IOTDArchive {
             diagnostics: diagnostics,
             remainingSensitiveKeys: remainingSensitiveKeys
         )
+    }
+
+    /// Writes an encoded `.iotd` archive as `filename` inside the first writable directory
+    /// in `candidateDirectories`.
+    ///
+    /// Unsandboxed installs without a Debian `postinst` hook (such as TrollStore `.tipa`)
+    /// share `HOME=/var/mobile`, where `/var/mobile/Documents` is often owned by `root` and
+    /// not writable by `mobile`. Trying app-scoped fallback directories lets export work
+    /// across jailbreak `.deb`, TrollStore `.tipa`, and sandboxed `.ipa` installs.
+    public static func writeExport(
+        _ data: Data,
+        filename: String,
+        candidateDirectories: [URL],
+        fileManager: FileManager = .default
+    ) throws -> URL {
+        guard !candidateDirectories.isEmpty else {
+            throw IOTDArchiveError.exportFailed("No candidate export directory was provided.")
+        }
+
+        var lastError: Error?
+        for directory in candidateDirectories {
+            do {
+                try fileManager.createDirectory(
+                    at: directory,
+                    withIntermediateDirectories: true
+                )
+                let destination = directory.appendingPathComponent(filename)
+                try data.write(to: destination, options: .atomic)
+                return destination
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? IOTDArchiveError.exportFailed("No writable export directory was available.")
     }
 
     /// Recursively ensures every value in the dictionary tree is a valid XML Property List type.
