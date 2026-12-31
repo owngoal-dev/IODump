@@ -128,11 +128,15 @@ final class RootViewController: UITableViewController {
                 activityItems: [exportURL],
                 applicationActivities: nil
             )
-            if let popover = activity.popoverPresentationController,
-               let cell = tableView.cellForRow(at: sourceIndexPath)
-            {
-                popover.sourceView = cell
-                popover.sourceRect = cell.bounds
+            if let popover = activity.popoverPresentationController {
+                if let cell = tableView.cellForRow(at: sourceIndexPath), cell.window != nil {
+                    popover.sourceView = cell
+                    popover.sourceRect = cell.bounds
+                } else {
+                    popover.sourceView = view
+                    popover.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
+                    popover.permittedArrowDirections = []
+                }
             }
             present(activity, animated: true)
         } catch {
@@ -143,15 +147,26 @@ final class RootViewController: UITableViewController {
     private func writeExportFile(snapshot: DumpSnapshot) throws -> URL {
         let fileManager = FileManager.default
         let bundleID = Bundle.main.bundleIdentifier ?? "wiki.qaq.iodump"
-        let documents = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first
-            ?? fileManager.temporaryDirectory
-        let exportDirectory = documents.appendingPathComponent(bundleID, isDirectory: true)
-        if !fileManager.fileExists(atPath: exportDirectory.path) {
-            try fileManager.createDirectory(at: exportDirectory, withIntermediateDirectories: true)
+        var candidates: [URL] = []
+        if let documents = fileManager.urls(for: .documentDirectory, in: .userDomainMask).first {
+            candidates.append(documents.appendingPathComponent(bundleID, isDirectory: true))
         }
-        let destination = exportDirectory.appendingPathComponent(snapshot.deviceInfo.suggestedFilename)
-        try snapshot.archiveData.write(to: destination, options: .atomic)
-        return destination
+        if let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first {
+            candidates.append(caches.appendingPathComponent(bundleID, isDirectory: true))
+        }
+        let tempDir = fileManager.temporaryDirectory
+        candidates.append(tempDir.appendingPathComponent(bundleID, isDirectory: true))
+        candidates.append(tempDir.appendingPathComponent("\(bundleID)-\(UUID().uuidString)", isDirectory: true))
+        let systemTmp = URL(fileURLWithPath: "/tmp", isDirectory: true)
+        if tempDir.standardizedFileURL != systemTmp.standardizedFileURL {
+            candidates.append(systemTmp.appendingPathComponent("\(bundleID)-\(UUID().uuidString)", isDirectory: true))
+        }
+        return try IOTDArchive.writeExport(
+            snapshot.archiveData,
+            filename: snapshot.deviceInfo.suggestedFilename,
+            candidateDirectories: candidates,
+            fileManager: fileManager
+        )
     }
 
     private func presentErrorAlert(message: String) {

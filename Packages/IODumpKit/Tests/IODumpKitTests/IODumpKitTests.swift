@@ -174,6 +174,71 @@ final class IODumpKitTests: XCTestCase {
         XCTAssertEqual(info.suggestedFilename, "iPhone16,2_D84AP_18.3.1_22D72.iotd")
     }
 
+    func testWriteExportFallsBackWhenDocumentsIsNotWritable() throws {
+        let fileManager = FileManager.default
+        let sandbox = fileManager.temporaryDirectory
+            .appendingPathComponent("iodump-export-test-\(UUID().uuidString)", isDirectory: true)
+        let readOnlyDocuments = sandbox.appendingPathComponent("Documents", isDirectory: true)
+        let blockedFile = sandbox.appendingPathComponent("blocked-path", isDirectory: false)
+        let fallbackCaches = sandbox.appendingPathComponent("Caches/wiki.qaq.iodump", isDirectory: true)
+        try fileManager.createDirectory(at: readOnlyDocuments, withIntermediateDirectories: true)
+        try Data("not-a-directory".utf8).write(to: blockedFile)
+        try fileManager.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnlyDocuments.path)
+        defer {
+            try? fileManager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnlyDocuments.path)
+            try? fileManager.removeItem(at: sandbox)
+        }
+
+        let payload = Data("<plist/>".utf8)
+        let filename = "iPhone11,6_D331pAP_15.1_19B74.iotd"
+        let candidates: [URL] = [
+            readOnlyDocuments.appendingPathComponent("wiki.qaq.iodump", isDirectory: true),
+            blockedFile,
+            fallbackCaches,
+        ]
+
+        let writtenURL = try IOTDArchive.writeExport(
+            payload,
+            filename: filename,
+            candidateDirectories: candidates,
+            fileManager: fileManager
+        )
+
+        XCTAssertEqual(writtenURL.lastPathComponent, filename)
+        if geteuid() != 0 {
+            XCTAssertEqual(
+                writtenURL.deletingLastPathComponent().standardizedFileURL,
+                fallbackCaches.standardizedFileURL
+            )
+        }
+        XCTAssertEqual(try Data(contentsOf: writtenURL), payload)
+    }
+
+    func testWriteExportPrefersPrimaryWritableDirectory() throws {
+        let fileManager = FileManager.default
+        let sandbox = fileManager.temporaryDirectory
+            .appendingPathComponent("iodump-export-primary-\(UUID().uuidString)", isDirectory: true)
+        let primary = sandbox.appendingPathComponent("Documents/wiki.qaq.iodump", isDirectory: true)
+        let secondary = sandbox.appendingPathComponent("Caches/wiki.qaq.iodump", isDirectory: true)
+        defer { try? fileManager.removeItem(at: sandbox) }
+
+        let payload = Data("<plist version=\"1.0\"/>".utf8)
+        let filename = "iPhone14,4_D16AP_18.6.2_22G100.iotd"
+        let writtenURL = try IOTDArchive.writeExport(
+            payload,
+            filename: filename,
+            candidateDirectories: [primary, secondary],
+            fileManager: fileManager
+        )
+
+        XCTAssertEqual(
+            writtenURL.deletingLastPathComponent().standardizedFileURL,
+            primary.standardizedFileURL
+        )
+        XCTAssertEqual(try Data(contentsOf: writtenURL), payload)
+        XCTAssertFalse(fileManager.fileExists(atPath: secondary.path))
+    }
+
     func testLiveHostCaptureAndRoundTrip() throws {
         guard DeviceTreeCollector.isIOKitAvailable else {
             throw XCTSkip("IOKit not available in this test host")
